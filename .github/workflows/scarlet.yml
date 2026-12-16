@@ -85,14 +85,21 @@ jobs:
           scripts/config --file out/.config \
             -d LTO_CLANG_FULL -e LTO_CLANG_THIN \
             -d LOCALVERSION_AUTO --set-str LOCALVERSION "-${KERNEL_NAME}" \
-            -e KSU
+            -e KSU \
+            -e DEBUG_KERNEL -e CFI_PERMISSIVE -e DEBUG_VM -e DEBUG_VM_PGFLAGS -e DEBUG_LIST \
+            -d BUG_ON_DATA_CORRUPTION -d PANIC_ON_OOPS
           make $A olddefconfig
-          grep -E '^CONFIG_(LTO_CLANG_(THIN|FULL)|LOCALVERSION|LRU_GEN|CFI_CLANG|KSU|KPROBES|EXT4_FS)=' out/.config
+          grep -E '^CONFIG_(LTO_CLANG_(THIN|FULL)|LOCALVERSION|LRU_GEN|CFI_CLANG|CFI_PERMISSIVE|DEBUG_KERNEL|DEBUG_VM|DEBUG_VM_PGFLAGS|DEBUG_LIST|BUG_ON_DATA_CORRUPTION|PANIC_ON_OOPS|KSU|KPROBES|EXT4_FS)=' out/.config
           grep -q '^CONFIG_LTO_CLANG_THIN=y' out/.config
           ! grep -q '^CONFIG_LTO_CLANG_FULL=y' out/.config
           grep -q '^CONFIG_LOCALVERSION="-Scarlet"' out/.config
           grep -q '^CONFIG_LRU_GEN=y' out/.config
           grep -q '^CONFIG_KSU=y' out/.config
+          grep -q '^CONFIG_CFI_PERMISSIVE=y' out/.config
+          grep -q '^CONFIG_DEBUG_VM=y' out/.config
+          grep -q '^CONFIG_DEBUG_LIST=y' out/.config
+          ! grep -q '^CONFIG_BUG_ON_DATA_CORRUPTION=y' out/.config
+          ! grep -q '^CONFIG_PANIC_ON_OOPS=y' out/.config
           make $A -j"$(nproc)" KCFLAGS="-Wno-error" Image Image.gz 2>&1 | tee ../build.log
           cp out/include/config/kernel.release ../kernelrelease.txt
           grep -q -- '-Scarlet$' ../kernelrelease.txt
@@ -125,7 +132,7 @@ jobs:
           {
             echo "Kernel: $(cat ../kernelrelease.txt)"
             echo "Source: ${KERNEL_REPO} Scarlet-Base @ $(git -C ../kernel rev-parse --short HEAD)"
-            echo "Config: ${DEFCONFIG} + ThinLTO"
+            echo "Config: ${DEFCONFIG} + ThinLTO + CFI_PERMISSIVE, DEBUG_VM, DEBUG_LIST, no PANIC_ON_OOPS (debug)"
             echo "KernelSU-Next: dev @ ${KSU_SHORT} (${KSU_COMMITS} commits)"
             echo
             cat ../linuxversion.txt
