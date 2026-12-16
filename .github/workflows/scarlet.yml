@@ -46,6 +46,7 @@ jobs:
             | tar --zstd -x -C "$HOME/neutron"
           echo "$HOME/neutron/bin" >> "$GITHUB_PATH"
           "$HOME/neutron/bin/clang" --version | head -1
+          "$HOME/neutron/bin/clang" --version | head -1 | grep -q 'Neutron clang version 24.0.0git'
 
       - name: Build
         working-directory: kernel
@@ -59,7 +60,12 @@ jobs:
             -d LOCALVERSION_AUTO --set-str LOCALVERSION "-${KERNEL_NAME}"
           make $A olddefconfig
           grep -E '^CONFIG_(LTO_CLANG_(THIN|FULL)|LOCALVERSION|LRU_GEN|CFI_CLANG)' out/.config
+          grep -q '^CONFIG_LTO_CLANG_THIN=y' out/.config
+          ! grep -q '^CONFIG_LTO_CLANG_FULL=y' out/.config
+          grep -q '^CONFIG_LOCALVERSION="-Scarlet"' out/.config
+          grep -q '^CONFIG_LRU_GEN=y' out/.config
           make $A kernelrelease | tee ../kernelrelease.txt
+          tail -n1 ../kernelrelease.txt | grep -q -- '-Scarlet$'
           make $A -j"$(nproc)" KCFLAGS="-Wno-error" Image Image.gz 2>&1 | tee ../build.log
 
       - name: Package
@@ -101,7 +107,9 @@ jobs:
           cp out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz ../out-artifacts/
           (cd ../ak3 && zip -q -r9 "../out-artifacts/${KERNEL_NAME}-${REL}-${DATE}.zip" . -x '.git*')
           ls -la ../out-artifacts
-          strings out/arch/arm64/boot/Image | grep -m1 'Linux version'
+          strings out/arch/arm64/boot/Image | grep -m1 'Linux version' | tee ../linuxversion.txt
+          grep -q 'Neutron clang version 24.0.0git' ../linuxversion.txt
+          grep -q -- '-Scarlet ' ../linuxversion.txt
 
       - name: Upload
         uses: actions/upload-artifact@v4
