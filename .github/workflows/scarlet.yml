@@ -9,8 +9,12 @@ on:
       neutron_tag:
         description: Tag Neutron-Toolchains/clang-build-catalogue
         default: "06092026"
+      ksu_ref:
+        description: Commit KernelSU-Next (dev)
+        default: 9dce8be9f3e43d2fc4120fc5e952b91202f106df
 
 env:
+  TZ: Asia/Jakarta
   KERNEL_REPO: VoidPrjct/kernel_common_a12-5.10
   KERNEL_NAME: Scarlet
   DEFCONFIG: gki_defconfig
@@ -26,6 +30,11 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
+
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+        with:
+          path: build
 
       - name: Checkout kernel
         uses: actions/checkout@v4
@@ -50,22 +59,40 @@ jobs:
           "$HOME/neutron/bin/clang" --version | head -1
           "$HOME/neutron/bin/clang" --version | head -1 | grep -q 'Neutron clang version 24.0.0git'
 
+      - name: KernelSU-Next
+        working-directory: kernel
+        run: |
+          REF="${{ inputs.ksu_ref || '9dce8be9f3e43d2fc4120fc5e952b91202f106df' }}"
+          git clone -q https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+          git -C KernelSU-Next checkout -q "$REF"
+          git -C KernelSU-Next log -1 --format='%h %s'
+          echo "KSU_COMMITS=$(git -C KernelSU-Next rev-list --count HEAD)" >> "$GITHUB_ENV"
+          echo "KSU_SHORT=$(git -C KernelSU-Next rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          ln -sfn ../KernelSU-Next/kernel drivers/kernelsu
+          grep -q kernelsu drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          ls -la drivers/kernelsu | head -3
+          tail -n2 drivers/Makefile
+          grep -n kernelsu drivers/Kconfig
+
       - name: Build
         working-directory: kernel
         run: |
           set -o pipefail
-          export KBUILD_BUILD_USER=VoidPrjct KBUILD_BUILD_HOST=Scarlet
+          export KBUILD_BUILD_USER=Scarlet KBUILD_BUILD_HOST=VoidPrjct
           A="ARCH=arm64 LLVM=1 LLVM_IAS=1 O=out"
           make $A $DEFCONFIG
           scripts/config --file out/.config \
             -d LTO_CLANG_FULL -e LTO_CLANG_THIN \
-            -d LOCALVERSION_AUTO --set-str LOCALVERSION "-${KERNEL_NAME}"
+            -d LOCALVERSION_AUTO --set-str LOCALVERSION "-${KERNEL_NAME}" \
+            -e KSU
           make $A olddefconfig
-          grep -E '^CONFIG_(LTO_CLANG_(THIN|FULL)|LOCALVERSION|LRU_GEN|CFI_CLANG)' out/.config
+          grep -E '^CONFIG_(LTO_CLANG_(THIN|FULL)|LOCALVERSION|LRU_GEN|CFI_CLANG|KSU|KPROBES|EXT4_FS)=' out/.config
           grep -q '^CONFIG_LTO_CLANG_THIN=y' out/.config
           ! grep -q '^CONFIG_LTO_CLANG_FULL=y' out/.config
           grep -q '^CONFIG_LOCALVERSION="-Scarlet"' out/.config
           grep -q '^CONFIG_LRU_GEN=y' out/.config
+          grep -q '^CONFIG_KSU=y' out/.config
           make $A -j"$(nproc)" KCFLAGS="-Wno-error" Image Image.gz 2>&1 | tee ../build.log
           cp out/include/config/kernel.release ../kernelrelease.txt
           grep -q -- '-Scarlet$' ../kernelrelease.txt
@@ -74,58 +101,35 @@ jobs:
         working-directory: kernel
         run: |
           REL="$(cat ../kernelrelease.txt)"
-          DATE="$(date -u +%Y%m%d-%H%M)"
-          git clone -q --depth 1 https://github.com/osm0sis/AnyKernel3 ../ak3
-          rm -rf ../ak3/.git ../ak3/.github ../ak3/README.md
-          cat > ../ak3/anykernel.sh <<'AK'
-          ### AnyKernel3
-          properties() { '
-          kernel.string=Scarlet
-          do.devicecheck=0
-          do.modules=0
-          do.systemless=0
-          do.cleanup=1
-          do.cleanuponabort=0
-          device.name1=
-          supported.versions=
-          supported.patchlevels=
-          supported.vendorpatchlevels=
-          '; }
-
-          block=boot;
-          is_slot_device=auto;
-          ramdisk_compression=auto;
-          patch_vbmeta_flag=auto;
-          no_block_display=1;
-
-          . tools/ak3-core.sh;
-
-          dump_boot;
-          write_boot;
-          AK
-          sed -i 's/^          //' ../ak3/anykernel.sh
+          DATE="$(date +%Y%m%d-%H%M)"
+          strings out/arch/arm64/boot/Image | grep -E '^Linux version [0-9]' | head -n1 | tee ../linuxversion.txt
+          grep -q 'Neutron clang version 24.0.0git' ../linuxversion.txt
+          grep -q -- '-Scarlet (Scarlet@VoidPrjct)' ../linuxversion.txt
+          grep -q ' WIB 20' ../linuxversion.txt
+          strings out/arch/arm64/boot/Image | grep -m1 'welcome to KernelSU version' | tee ../ksuversion.txt
+          grep -q 'welcome to KernelSU version [0-9]' ../ksuversion.txt
+          cp -a ../build/AnyKernel3 ../ak3
           cp out/arch/arm64/boot/Image ../ak3/Image
           mkdir -p ../out-artifacts
           cp out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz ../out-artifacts/
-          (cd ../ak3 && zip -q -r9 "../out-artifacts/${KERNEL_NAME}-${REL}-${DATE}.zip" . -x '.git*')
+          (cd ../ak3 && zip -q -r9 "../out-artifacts/${KERNEL_NAME}-${REL%-Scarlet}-${DATE}-WIB.zip" . -x '.git*')
           ls -la ../out-artifacts
-          strings out/arch/arm64/boot/Image | grep -E '^Linux version [0-9]' | head -n1 | tee ../linuxversion.txt
-          grep -q 'Neutron clang version 24.0.0git' ../linuxversion.txt
-          grep -q -- '-Scarlet ' ../linuxversion.txt
 
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="Scarlet-$(date -u +%Y%m%d-%H%M)"
+          TAG="Scarlet-$(date +%Y%m%d-%H%M)-WIB"
           cd out-artifacts
           sha256sum * > SHA256SUMS
           {
             echo "Kernel: $(cat ../kernelrelease.txt)"
             echo "Source: ${KERNEL_REPO} Scarlet-Base @ $(git -C ../kernel rev-parse --short HEAD)"
             echo "Config: ${DEFCONFIG} + ThinLTO"
+            echo "KernelSU-Next: dev @ ${KSU_SHORT} (${KSU_COMMITS} commits)"
             echo
             cat ../linuxversion.txt
+            cat ../ksuversion.txt
           } > ../notes.md
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file ../notes.md ./*
 
