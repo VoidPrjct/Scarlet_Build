@@ -1,0 +1,121 @@
+name: Scarlet
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: Branch kernel_common_a12-5.10
+        default: Scarlet-Base
+      neutron_tag:
+        description: Tag Neutron-Toolchains/clang-build-catalogue
+        default: "06092026"
+
+env:
+  KERNEL_REPO: VoidPrjct/kernel_common_a12-5.10
+  KERNEL_NAME: Scarlet
+  DEFCONFIG: gki_defconfig
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_REPO }}
+          ref: ${{ inputs.kernel_branch || 'Scarlet-Base' }}
+          path: kernel
+          fetch-depth: 1
+
+      - name: Deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev zstd cpio lz4 zip
+
+      - name: Neutron Clang
+        run: |
+          TAG="${{ inputs.neutron_tag || '06092026' }}"
+          mkdir -p "$HOME/neutron"
+          curl -fsSL "https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/${TAG}/neutron-clang-${TAG}.tar.zst" \
+            | tar --zstd -x -C "$HOME/neutron"
+          echo "$HOME/neutron/bin" >> "$GITHUB_PATH"
+          "$HOME/neutron/bin/clang" --version | head -1
+
+      - name: Build
+        working-directory: kernel
+        run: |
+          set -o pipefail
+          export KBUILD_BUILD_USER=VoidPrjct KBUILD_BUILD_HOST=Scarlet
+          A="ARCH=arm64 LLVM=1 LLVM_IAS=1 O=out"
+          make $A $DEFCONFIG
+          scripts/config --file out/.config \
+            -d LTO_CLANG_FULL -e LTO_CLANG_THIN \
+            -d LOCALVERSION_AUTO --set-str LOCALVERSION "-${KERNEL_NAME}"
+          make $A olddefconfig
+          grep -E '^CONFIG_(LTO_CLANG_(THIN|FULL)|LOCALVERSION|LRU_GEN|CFI_CLANG)' out/.config
+          make $A kernelrelease | tee ../kernelrelease.txt
+          make $A -j"$(nproc)" KCFLAGS="-Wno-error" Image Image.gz 2>&1 | tee ../build.log
+
+      - name: Package
+        working-directory: kernel
+        run: |
+          REL="$(tail -n1 ../kernelrelease.txt)"
+          DATE="$(date -u +%Y%m%d-%H%M)"
+          git clone -q --depth 1 https://github.com/osm0sis/AnyKernel3 ../ak3
+          rm -rf ../ak3/.git ../ak3/.github ../ak3/README.md
+          cat > ../ak3/anykernel.sh <<'AK'
+          ### AnyKernel3
+          properties() { '
+          kernel.string=Scarlet
+          do.devicecheck=0
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=
+          supported.versions=
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; }
+
+          block=boot;
+          is_slot_device=auto;
+          ramdisk_compression=auto;
+          patch_vbmeta_flag=auto;
+          no_block_display=1;
+
+          . tools/ak3-core.sh;
+
+          dump_boot;
+          write_boot;
+          AK
+          sed -i 's/^          //' ../ak3/anykernel.sh
+          cp out/arch/arm64/boot/Image ../ak3/Image
+          mkdir -p ../out-artifacts
+          cp out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz ../out-artifacts/
+          (cd ../ak3 && zip -q -r9 "../out-artifacts/${KERNEL_NAME}-${REL}-${DATE}.zip" . -x '.git*')
+          ls -la ../out-artifacts
+          strings out/arch/arm64/boot/Image | grep -m1 'Linux version'
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Scarlet
+          path: out-artifacts/*
+          if-no-files-found: error
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            build.log
+            kernelrelease.txt
+          if-no-files-found: ignore
