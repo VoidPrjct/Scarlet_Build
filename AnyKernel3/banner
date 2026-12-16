@@ -13,11 +13,10 @@
 
    ~ # pacman -S scarlet
    resolving dependencies...
-    -> android12-5.10 lts
-    -> aosp clang+cfi
+    -> android12-5.10 EOL
+    -> neutron clang + ThinLTO
     -> bore ? adios.
     -> KernelSU-Next
-   :: no governor cosplay.
    :: no borrowed glory.
    :: quiet systems last.
    :: loud ones get patched.
@@ -26,7 +25,7 @@
    :: post-install note
     _________________________________________
    |                                         |
-   |  and the universe said                  |
+   |    and the universe said                |
    |                                         |
    |    you are the universe                 |
    |    tasting itself,                      |
