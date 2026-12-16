@@ -19,6 +19,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    permissions:
+      contents: write
     steps:
       - name: Free disk
         run: |
@@ -107,9 +109,25 @@ jobs:
           cp out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz ../out-artifacts/
           (cd ../ak3 && zip -q -r9 "../out-artifacts/${KERNEL_NAME}-${REL}-${DATE}.zip" . -x '.git*')
           ls -la ../out-artifacts
-          strings out/arch/arm64/boot/Image | grep -m1 'Linux version' | tee ../linuxversion.txt
+          strings out/arch/arm64/boot/Image | grep -E '^Linux version [0-9]' | head -n1 | tee ../linuxversion.txt
           grep -q 'Neutron clang version 24.0.0git' ../linuxversion.txt
           grep -q -- '-Scarlet ' ../linuxversion.txt
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="Scarlet-$(date -u +%Y%m%d-%H%M)"
+          cd out-artifacts
+          sha256sum * > SHA256SUMS
+          {
+            echo "Kernel: $(cat ../kernelrelease.txt)"
+            echo "Source: ${KERNEL_REPO} Scarlet-Base @ $(git -C ../kernel rev-parse --short HEAD)"
+            echo "Config: ${DEFCONFIG} + ThinLTO"
+            echo
+            cat ../linuxversion.txt
+          } > ../notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file ../notes.md ./*
 
       - name: Upload
         uses: actions/upload-artifact@v4
