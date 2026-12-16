@@ -64,14 +64,14 @@ jobs:
           ! grep -q '^CONFIG_LTO_CLANG_FULL=y' out/.config
           grep -q '^CONFIG_LOCALVERSION="-Scarlet"' out/.config
           grep -q '^CONFIG_LRU_GEN=y' out/.config
-          make $A kernelrelease | tee ../kernelrelease.txt
-          tail -n1 ../kernelrelease.txt | grep -q -- '-Scarlet$'
           make $A -j"$(nproc)" KCFLAGS="-Wno-error" Image Image.gz 2>&1 | tee ../build.log
+          cp out/include/config/kernel.release ../kernelrelease.txt
+          grep -q -- '-Scarlet$' ../kernelrelease.txt
 
       - name: Package
         working-directory: kernel
         run: |
-          REL="$(tail -n1 ../kernelrelease.txt)"
+          REL="$(cat ../kernelrelease.txt)"
           DATE="$(date -u +%Y%m%d-%H%M)"
           git clone -q --depth 1 https://github.com/osm0sis/AnyKernel3 ../ak3
           rm -rf ../ak3/.git ../ak3/.github ../ak3/README.md
